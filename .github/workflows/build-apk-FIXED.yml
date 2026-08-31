@@ -1,0 +1,90 @@
+name: Build Fokus Training APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Welche App soll gebaut werden?"
+        required: true
+        default: "mit-fortschritt"
+        type: choice
+        options:
+          - mit-fortschritt
+          - ohne-fortschritt
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Repository laden
+        uses: actions/checkout@v4
+
+      - name: App Paket entpacken
+        shell: bash
+        run: |
+          ZIP_FILE="$(find . -maxdepth 1 -type f -name 'Fokus_Training_GitHub_FINAL*.zip' | head -n 1)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Fokus_Training_GitHub_FINAL.zip wurde im Repo nicht gefunden."
+            exit 1
+          fi
+          rm -rf _fokus_src
+          mkdir _fokus_src
+          unzip -q "$ZIP_FILE" -d _fokus_src
+          test -f _fokus_src/Fokus_Training_GitHub_FINAL/package.json
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Java 21 einrichten
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK einrichten
+        uses: android-actions/setup-android@v3
+
+      - name: Dependencies installieren
+        working-directory: _fokus_src/Fokus_Training_GitHub_FINAL
+        run: npm install
+
+      - name: Gewählte App Version vorbereiten
+        working-directory: _fokus_src/Fokus_Training_GitHub_FINAL
+        shell: bash
+        run: |
+          mkdir -p www
+          VERSION="${{ github.event.inputs.version }}"
+          if [ "$VERSION" = "ohne-fortschritt" ]; then
+            cp web/Fokus_Training_FINAL_ohne_Fortschritt.html www/index.html
+          else
+            cp web/Fokus_Training_FINAL_mit_Fortschritt.html www/index.html
+          fi
+
+      - name: Android Projekt erzeugen
+        working-directory: _fokus_src/Fokus_Training_GitHub_FINAL
+        run: npx cap add android
+
+      - name: Web App synchronisieren
+        working-directory: _fokus_src/Fokus_Training_GitHub_FINAL
+        run: npx cap sync android
+
+      - name: APK bauen
+        working-directory: _fokus_src/Fokus_Training_GitHub_FINAL/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: APK als Download bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fokus-Training-${{ github.event.inputs.version }}-APK
+          path: _fokus_src/Fokus_Training_GitHub_FINAL/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
